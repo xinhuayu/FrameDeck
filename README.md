@@ -4,14 +4,6 @@ FrameDeck converts a video into PowerPoint on 64-bit Windows 10 and 11. It embed
 
 **[Download FrameDeck v1.8.0 for Windows (64-bit ZIP)](https://github.com/xinhuayu/FrameDeck/releases/download/v1.8.0/FrameDeck-v1.8-Windows-x64.zip)**
 
-## Pick individual frames
-
-![FrameDeck frame picker with frames 2, 9, and 12 checked and frame 9 in the preview](docs/frame-picker.png)
-
-Choose a video, then select **Preview frames** to open the picker. Step through the video or jump to a frame number, and check the frames you want. Select **Use selected frames**, then **Create PowerPoint**. FrameDeck exports the checked frames in playback order to PowerPoint and a ZIP of full-resolution PNGs. Any active time range and split limits also apply.
-
-The verification CSV lists each exported frame’s source frame number and its original timestamp in seconds. The export frame number also identifies the corresponding PNG in the ZIP.
-
 ## Run the release
 
 Download and extract the Windows ZIP, then double-click the executable. PowerPoint is optional for creating the decks. [FrameDeck v1.8.0 release](https://github.com/xinhuayu/FrameDeck/releases/tag/v1.8.0)
@@ -25,6 +17,14 @@ The released app runs offline. When you open the frame picker or start an export
 Choose a video, then select **Create PowerPoint**. You can set a start and end time, or split the export by duration, file size, or slide count. The start time is included and the end time is excluded. Leave the end blank to export through the last frame.
 
 FrameDeck checks every embedded PNG’s dimensions and saves a verification CSV. Its timestamps are in seconds from the beginning of the full video. Enable **Save frame ZIP** to package the same PNGs in the ZIP’s `Pictures/` folder. The default filenames are `xx_00001.png`, `xx_00002.png`, and so on.
+
+## Pick individual frames
+
+![FrameDeck frame picker with frames 2, 9, and 12 checked and frame 9 in the preview](docs/frame-picker.png)
+
+Choose a video, then select **Preview frames** to open the picker. Step through the video or jump to a frame number, and check the frames you want. Select **Use selected frames**, then **Create PowerPoint**. FrameDeck exports the checked frames in playback order to PowerPoint and a ZIP of full-resolution PNGs. Any active time range and split limits also apply.
+
+The verification CSV lists each exported frame’s source frame number and its original timestamp in seconds. The export frame number also identifies the corresponding PNG in the ZIP.
 
 ## Build from source
 
