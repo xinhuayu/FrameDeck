@@ -4,7 +4,9 @@ FrameDeck converts a video into PowerPoint on 64-bit Windows 10 and 11. It embed
 
 ## Run the release
 
-From the project ZIP, open `release/FrameDeck-v1.7-Windows-x64.zip`. Extract it and double-click the executable. FFmpeg is built into the executable. Exports run offline and PowerPoint is optional for creating the decks.
+Download the Windows ZIP from the [v1.7.0 release](https://github.com/xinhuayu/FrameDeck/releases/tag/v1.7.0), extract it, and double-click the executable. PowerPoint is optional for creating the decks.
+
+The released app runs offline. During an export, FrameDeck extracts its bundled `ffmpeg.exe` to a temporary folder and runs it to decode the video. It cleans up the temporary files when the export ends. Select **FFmpeg source and license** in the app to save the bundled source archive, license, and build notes.
 
 Choose a video, then select **Create PowerPoint**. You can set a start and end time, or split the export by duration, file size, or slide count. The start time is included and the end time is excluded. Leave the end blank to export through the last frame.
 
@@ -18,7 +20,14 @@ Run this from the repository root on 64-bit Windows with .NET Framework 4.8 or l
 .\build.ps1
 ```
 
-The build uses the Windows C# compiler and checks both pinned FFmpeg archives against their SHA-256 hashes. Downloads are cached in `.build/downloads/`. The built executable and release ZIP go into `dist/`.
+The build downloads these pinned archives when they are missing from `.build/downloads/`. It verifies both archives against their SHA-256 hashes before use.
+
+| Archive | What it provides |
+| --- | --- |
+| [`ffmpeg-9.1-essentials_build.zip`](https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip) | Gyan’s prebuilt Windows `ffmpeg.exe`, license, and build notes |
+| [`ffmpeg-9.1.tar.xz`](https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz) | The upstream FFmpeg source for the bundled source-and-license archive |
+
+The Windows C# compiler (`csc.exe`) compiles only FrameDeck’s C# files in `src/`. The build embeds the prebuilt `ffmpeg.exe` and the source-and-license archive in the app. The finished executable and Windows ZIP go into `dist/`.
 
 To build with files you already downloaded, pass `-CacheDirectory` and supply the two archives listed in [Third-party notices](THIRD_PARTY_NOTICES.md).
 
@@ -29,4 +38,4 @@ To build with files you already downloaded, pass `-CacheDirectory` and supply th
 - `build.ps1` embeds FFmpeg and packages the Windows release.
 - [Release notes](RELEASE_NOTES.md) describe the `v1.7.0` release.
 
-The project archive contains a local Git repository on `main`, tagged `v1.7.0`. The `release/` folder contains the tested Windows ZIP and its checksum. If you publish the repository on GitHub, attach the Windows ZIP to a release for that tag.
+The project archive contains a local Git repository on `main`, tagged `v1.7.0`. Its `release/` folder contains the tested Windows ZIP and checksum. The same ZIP is attached to the [GitHub release](https://github.com/xinhuayu/FrameDeck/releases/tag/v1.7.0).
