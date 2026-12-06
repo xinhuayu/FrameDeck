@@ -12,7 +12,7 @@ using System.Windows.Forms;
 [assembly: AssemblyTitle("FrameDeck")]
 [assembly: AssemblyDescription("Convert every frame of a video into a PowerPoint slide")]
 [assembly: AssemblyProduct("FrameDeck")]
-[assembly: AssemblyVersion("1.7.0.0")]
+[assembly: AssemblyVersion("1.8.0.0")]
 
 internal static class Program
 {
@@ -40,6 +40,7 @@ internal sealed class FrameDeckWindow : Form
     private readonly Label statusDetail;
     private readonly Label outputPath;
     private readonly Button browse;
+    private readonly Button browseFrames;
     private readonly Button create;
     private readonly Button secondary;
     private readonly Button openCsv;
@@ -58,6 +59,8 @@ internal sealed class FrameDeckWindow : Form
     private readonly ProgressBar progress;
     private readonly ToolTip tip = new ToolTip();
     private string inputPath;
+    private FrameSelection frameSelection;
+    private bool saveAllFramePictures;
     private ExportResult lastExport;
     private CancellationTokenSource activeConversion;
     private bool closeAfterCancel;
@@ -92,7 +95,12 @@ internal sealed class FrameDeckWindow : Form
         header.Controls.Add(MakeLabel("Turn every video frame into a PowerPoint slide", 96, 65, 532, 26, 11,
             Color.FromArgb(220, 230, 250), false));
 
-        Controls.Add(MakeLabel("Source video", 28, 125, 500, 24, 11, Ink, true));
+        Controls.Add(MakeLabel("Source video", 28, 125, 436, 24, 11, Ink, true));
+        browseFrames = MakeButton("Preview frames…", 487, 119, 161, false);
+        browseFrames.Height = 29;
+        browseFrames.Enabled = false;
+        browseFrames.Click += (sender, args) => PickFrames();
+        Controls.Add(browseFrames);
         var drop = new Panel
         {
             Bounds = new Rectangle(28, 153, 620, 73),
@@ -244,7 +252,12 @@ internal sealed class FrameDeckWindow : Form
         Controls.Add(picturePrefixInput);
         tip.SetToolTip(savePictures, "Saves the selected PNGs in a Pictures folder inside one ZIP.");
         tip.SetToolTip(picturePrefixInput, "Names start with this prefix, followed by _00001.png and so on.");
-        savePictures.CheckedChanged += (sender, args) => picturePrefixInput.Enabled = savePictures.Checked;
+        savePictures.CheckedChanged += (sender, args) =>
+        {
+            if (frameSelection == null)
+                saveAllFramePictures = savePictures.Checked;
+            picturePrefixInput.Enabled = activeConversion == null && savePictures.Checked;
+        };
 
         create = MakeButton("Create PowerPoint…", 28, 381, 178, true);
         create.TabIndex = 12;
@@ -389,16 +402,45 @@ internal sealed class FrameDeckWindow : Form
     private void SelectVideo(string path)
     {
         inputPath = path;
-        lastExport = null;
         videoName.Text = Path.GetFileName(path);
-        videoHint.Text = Path.GetDirectoryName(path);
         tip.SetToolTip(videoName, path);
         tip.SetToolTip(videoHint, path);
+        browseFrames.Enabled = true;
+        ApplyFrameSelection(null);
+    }
+
+    private void PickFrames()
+    {
+        if (inputPath == null || activeConversion != null)
+            return;
+
+        using (var picker = new FramePickerWindow(inputPath, frameSelection) { Icon = Icon })
+        {
+            if (picker.ShowDialog(this) == DialogResult.OK)
+                ApplyFrameSelection(picker.Selection);
+        }
+    }
+
+    private void ApplyFrameSelection(FrameSelection selection)
+    {
+        frameSelection = selection;
+        lastExport = null;
+        videoHint.Text = selection == null ? Path.GetDirectoryName(inputPath)
+            : string.Format("{0:N0} {1} selected for PowerPoint and ZIP", selection.Count, selection.Count == 1 ? "frame" : "frames");
         secondary.Visible = false;
         openCsv.Visible = false;
         openPictures.Visible = false;
         create.Enabled = true;
-        SetStatus("Ready to create a deck.", "Long videos can produce very large PowerPoint files.");
+        UpdatePictureControls();
+        SetStatus("Ready to create a deck.", selection == null ? "Long videos can produce very large PowerPoint files."
+            : "If enabled, the time range also applies to the checked frames.");
+    }
+
+    private void UpdatePictureControls()
+    {
+        savePictures.Checked = frameSelection != null || saveAllFramePictures;
+        savePictures.Enabled = frameSelection == null && activeConversion == null;
+        picturePrefixInput.Enabled = savePictures.Checked && activeConversion == null;
     }
 
     private async void ConvertVideo(object sender, EventArgs args)
@@ -410,6 +452,7 @@ internal sealed class FrameDeckWindow : Form
         decimal? start, end;
         if (!TryReadTimeRange(out start, out end))
             return;
+        FrameSelection selection = frameSelection;
 
         string picturePrefix = savePictures.Checked ? picturePrefixInput.Text.Trim() : null;
         if (picturePrefix != null && !DeckOutput.IsPicturePrefixValid(picturePrefix))
@@ -435,6 +478,7 @@ internal sealed class FrameDeckWindow : Form
         activeConversion = cancellation;
         lastExport = null;
         browse.Enabled = false;
+        browseFrames.Enabled = false;
         create.Enabled = false;
         extractRange.Enabled = false;
         startTime.Enabled = false;
@@ -473,7 +517,7 @@ internal sealed class FrameDeckWindow : Form
         {
             lastExport = await Task.Run(() => Conversion.Run(video, destination, replace, splitMinutes, cap, slideCap,
                 start, end, picturePrefix, cancellation.Token,
-                number => ((IProgress<int>)updates).Report(number)));
+                number => ((IProgress<int>)updates).Report(number), selection));
             string message = string.Format("Saved {0:N0} {1}.", lastExport.Slides, lastExport.Slides == 1 ? "slide" : "slides");
             if (lastExport.IsFolder)
                 message = string.Format("Saved {0:N0} slides across {1:N0} {2}.", lastExport.Slides, lastExport.Decks,
@@ -512,6 +556,7 @@ internal sealed class FrameDeckWindow : Form
             cancellation.Dispose();
             progress.Visible = false;
             browse.Enabled = true;
+            browseFrames.Enabled = true;
             create.Enabled = true;
             extractRange.Enabled = true;
             startTime.Enabled = extractRange.Checked;
@@ -522,8 +567,7 @@ internal sealed class FrameDeckWindow : Form
             maximumMegabytes.Enabled = limitSize.Checked;
             limitSlides.Enabled = true;
             maximumSlides.Enabled = limitSlides.Checked;
-            savePictures.Enabled = true;
-            picturePrefixInput.Enabled = savePictures.Checked;
+            UpdatePictureControls();
             secondary.Enabled = true;
             secondary.Text = lastExport != null && lastExport.IsFolder ? "Open folder" : "Open deck";
             secondary.Visible = lastExport != null;

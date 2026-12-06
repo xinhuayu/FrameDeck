@@ -17,7 +17,8 @@ internal static class Conversion
         @"^\[Parsed_showinfo_\d+ @ [^\]]+\]\s+(?:\[info\]\s+)?n:\s*(\d+)\s+pts:\s*(\S+) .*?\bfmt:(\S+) .*?\bsar:(\S+)\s+s:(\d+)x(\d+)");
 
     public static ExportResult Run(string video, string destination, bool replace, decimal? minutes, long? maximumBytes,
-        int? maximumSlides, decimal? start, decimal? end, string picturePrefix, CancellationToken cancellation, Action<int> reportProgress)
+        int? maximumSlides, decimal? start, decimal? end, string picturePrefix, CancellationToken cancellation, Action<int> reportProgress,
+        FrameSelection selection = null)
     {
         if (minutes.HasValue && minutes.Value <= 0)
             throw new ArgumentOutOfRangeException("minutes", "Minutes per file must be greater than zero.");
@@ -27,16 +28,19 @@ internal static class Conversion
             throw new ArgumentOutOfRangeException("maximumSlides", "Maximum slides per file must be greater than zero.");
         if (start < 0 || (end.HasValue && end.Value <= (start ?? 0)))
             throw new ArgumentOutOfRangeException("end", "The end time must be later than the start time, and the start time must be zero or greater.");
+        if (selection != null && picturePrefix == null)
+            picturePrefix = "xx";
         if (picturePrefix != null && !DeckOutput.IsPicturePrefixValid(picturePrefix))
             throw new ArgumentException("Enter a valid Windows filename prefix for the PNGs.", "picturePrefix");
         cancellation.ThrowIfCancellationRequested();
         bool split = minutes.HasValue || maximumBytes.HasValue || maximumSlides.HasValue;
+        using (var sourceLock = selection == null ? null : selection.OpenSource(video))
         using (var engine = new VideoEngine())
         using (var output = new DeckOutput(destination, split, maximumBytes, maximumSlides, picturePrefix, cancellation))
         {
             engine.Extract(cancellation);
-            SourceVideo source = ScanSourceFrames(engine.Executable, video, start, end, cancellation);
-            bool clipped = start.HasValue || end.HasValue;
+            SourceVideo source = ScanSourceFrames(engine.Executable, video, start, end, cancellation, selection);
+            bool clipped = start.HasValue || end.HasValue || selection != null;
             int count;
             try
             {
@@ -49,7 +53,8 @@ internal static class Conversion
                 count = WriteDecks(output, engine.Executable, video, minutes, source, true, true, cancellation, reportProgress);
             }
             reportProgress(-3);
-            ResolutionReport resolution = output.VerifyResolution(source.Ranges, source.Timestamps);
+            ResolutionReport resolution = output.VerifyResolution(source.Ranges, source.Timestamps,
+                selection == null ? null : source.FrameIndexes);
             return output.Save(video, count, replace, resolution);
         }
     }
@@ -98,10 +103,19 @@ internal static class Conversion
                 // Keep the selection counter across input changes. Evaluate the image size
                 // after selection so the encoder starts with the current range's dimensions.
                 string pixelFormat = preserveMixedFormats || range.Format != source.FirstFormat ? "-pix_fmt rgba64be " : "";
-                string command = string.Format(CultureInfo.InvariantCulture,
-                    "-vf \"select='between(n,{0},{1})',scale=w=iw:h=ih:eval=frame\" -frames:v {2} ",
-                    range.SourceStart, range.SourceStart + range.End - range.Start, range.End - range.Start + 1);
-                RunEngine(engine, video, "-reinit_filter 0 ", command + pixelFormat + PngOutput, cancellation, write, null);
+                string filter = Path.Combine(Path.GetDirectoryName(engine), "selection.txt");
+                try
+                {
+                    File.WriteAllText(filter, "select='" + BuildSelection(source.FrameIndexes, range.Start, range.End)
+                        + "',scale=w=iw:h=ih:eval=frame", new UTF8Encoding(false));
+                    string command = string.Format(CultureInfo.InvariantCulture, "-/filter:v \"{0}\" -frames:v {1} ",
+                        filter, range.End - range.Start + 1);
+                    RunEngine(engine, video, "-reinit_filter 0 ", command + pixelFormat + PngOutput, cancellation, write, null);
+                }
+                finally
+                {
+                    File.Delete(filter);
+                }
                 if (count != range.End + 1)
                     throw new InvalidDataException("The frame count changed while reading the video. Check that the source file is complete.");
             }
@@ -114,7 +128,83 @@ internal static class Conversion
         return count;
     }
 
-    private static SourceVideo ScanSourceFrames(string engine, string video, decimal? start, decimal? end, CancellationToken cancellation)
+    public static FrameIndex ReadFrameIndex(string engine, string video, CancellationToken cancellation)
+    {
+        return new FrameIndex(ScanSourceFrames(engine, video, null, null, cancellation).Timestamps.AsReadOnly());
+    }
+
+    public static IList<byte[]> ReadPreview(string engine, string video, FrameIndex index, int first, int count,
+        CancellationToken cancellation)
+    {
+        // Try a container seek for later frames. The output timestamps must match the index.
+        if (first > 0 && index.StrictlyIncreasing)
+        {
+            decimal previous = index[first - 1].Seconds;
+            decimal position = Math.Floor((previous + index[first].Seconds) * 500000m) / 1000000m;
+            if (position >= 0 && position > previous && position < index[first].Seconds)
+            {
+                var times = new List<FrameTimestamp>();
+                int numerator = 0, denominator = 0;
+                try
+                {
+                    IList<byte[]> frames = DecodePreview(engine, video, "-ss " + position.ToString(CultureInfo.InvariantCulture) + " ",
+                        "showinfo=checksum=0,", count, cancellation, line =>
+                        {
+                            Match timeBase = FrameTimeBase.Match(line);
+                            if (timeBase.Success)
+                            {
+                                int.TryParse(timeBase.Groups[1].Value, out numerator);
+                                int.TryParse(timeBase.Groups[2].Value, out denominator);
+                            }
+                            Match frame = FrameProperties.Match(line);
+                            long pts;
+                            if (times.Count < count && frame.Success && numerator > 0 && denominator > 0 &&
+                                long.TryParse(frame.Groups[2].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out pts))
+                                times.Add(new FrameTimestamp(pts, numerator, denominator));
+                        });
+                    bool exact = times.Count == count;
+                    for (int i = 0; exact && i < count; i++)
+                        exact = times[i].SecondsSince(index[first + i]) == 0;
+                    if (exact)
+                        return frames;
+                }
+                catch (InvalidDataException)
+                {
+                    cancellation.ThrowIfCancellationRequested();
+                }
+            }
+        }
+
+        string select = string.Format(CultureInfo.InvariantCulture, "select='between(n,{0},{1})',", first, first + count - 1);
+        return DecodePreview(engine, video, "", select, count, cancellation, null);
+    }
+
+    private static IList<byte[]> DecodePreview(string engine, string video, string input, string filter, int count,
+        CancellationToken cancellation, Action<string> inspect)
+    {
+        const string fit = "scale=800:450:force_original_aspect_ratio=decrease:reset_sar=1:eval=frame,"
+            + "format=rgb24,pad=800:450:(ow-iw)/2:(oh-ih)/2:eval=frame";
+        string output = string.Format(CultureInfo.InvariantCulture, "-vf \"{0}{1}\" -frames:v {2} ", filter, fit, count);
+        var frames = new List<byte[]>(count);
+        var png = new PngFrameReader();
+        RunEngine(engine, video, input + "-reinit_filter 0 ", output + PngOutput, cancellation, stream =>
+        {
+            while (png.Begin(stream, cancellation))
+            {
+                using (var image = new MemoryStream())
+                {
+                    png.CopyTo(stream, image, cancellation);
+                    frames.Add(image.ToArray());
+                }
+            }
+        }, inspect);
+        if (frames.Count != count)
+            throw new InvalidDataException("The requested frames could not be previewed.");
+        return frames;
+    }
+
+    private static SourceVideo ScanSourceFrames(string engine, string video, decimal? start, decimal? end,
+        CancellationToken cancellation, FrameSelection selection = null)
     {
         var source = new SourceVideo();
         SourceFrameRange current = null;
@@ -157,33 +247,70 @@ internal static class Conversion
                     source.FirstFormat = format;
                 var timestamp = new FrameTimestamp(pts, timeNumerator, timeDenominator);
                 decimal seconds = timestamp.Seconds;
-                if ((start.HasValue && seconds < start.Value) || (end.HasValue && seconds >= end.Value))
-                {
-                    current = null;
-                    return;
-                }
-
                 string aspect = match.Groups[4].Value;
                 var size = new PixelSize(width, height);
-                if (current == null || format != current.Format || aspect != previousAspect || !size.Matches(current.Size))
+                if (current != null && (format != current.Format || aspect != previousAspect || !size.Matches(current.Size)))
+                    current = null;
+                if ((selection != null && !selection.Contains(index))
+                    || (start.HasValue && seconds < start.Value) || (end.HasValue && seconds >= end.Value))
+                    return;
+
+                if (current == null)
                 {
                     current = new SourceFrameRange
                     {
-                        SourceStart = index, Start = source.Timestamps.Count, Size = size, Format = format
+                        Start = source.Timestamps.Count, Size = size, Format = format
                     };
                     source.Ranges.Add(current);
                     previousAspect = aspect;
                 }
                 current.End = source.Timestamps.Count;
                 source.Timestamps.Add(timestamp);
+                source.FrameIndexes.Add(index);
             });
         if (invalidMetadata)
             throw new ResolutionVerificationException("The video engine did not provide a complete sequence of source timestamps and frame dimensions.");
         if (frameNumber == 0)
             throw new InvalidDataException("The video contains no decodable frames.");
+        if (selection != null && selection.LastFrame >= frameNumber)
+            throw new InvalidDataException("The selected frames no longer match this video. Open the frame picker again.");
         if (source.Timestamps.Count == 0)
-            throw new InvalidDataException("No video frames start within the selected time range.");
+            throw new InvalidDataException(selection == null ? "No video frames start within the selected time range."
+                : "None of the checked frames are in the current time range.");
         return source;
+    }
+
+    private static string BuildSelection(IList<int> frames, int first, int last)
+    {
+        if (frames[last] - frames[first] == last - first)
+            return string.Format(CultureInfo.InvariantCulture, "between(n,{0},{1})", frames[first], frames[last]);
+        var starts = new List<int> { first };
+        for (int i = first + 1; i <= last; i++)
+        {
+            if (frames[i] != frames[i - 1] + 1)
+                starts.Add(i);
+        }
+        starts.Add(last + 1);
+        var expression = new StringBuilder();
+        AppendSelection(expression, frames, starts, 0, starts.Count - 2);
+        return expression.ToString();
+    }
+
+    // A balanced expression keeps FFmpeg's parser depth small for sparse selections.
+    private static void AppendSelection(StringBuilder expression, IList<int> frames, IList<int> starts, int first, int last)
+    {
+        if (first == last)
+        {
+            expression.AppendFormat(CultureInfo.InvariantCulture, "between(n,{0},{1})",
+                frames[starts[first]], frames[starts[first + 1] - 1]);
+            return;
+        }
+        int middle = first + (last - first) / 2;
+        expression.AppendFormat(CultureInfo.InvariantCulture, "if(lt(n,{0}),", frames[starts[middle + 1]]);
+        AppendSelection(expression, frames, starts, first, middle);
+        expression.Append(',');
+        AppendSelection(expression, frames, starts, middle + 1, last);
+        expression.Append(')');
     }
 
     private static void RunEngine(string engine, string video, string inputOptions, string outputOptions,
@@ -272,6 +399,7 @@ internal static class Conversion
     {
         public readonly List<SourceFrameRange> Ranges = new List<SourceFrameRange>();
         public readonly List<FrameTimestamp> Timestamps = new List<FrameTimestamp>();
+        public readonly List<int> FrameIndexes = new List<int>();
         public string FirstFormat;
     }
 }

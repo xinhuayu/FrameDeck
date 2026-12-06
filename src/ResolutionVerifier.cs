@@ -32,7 +32,6 @@ internal struct PixelSize
 
 internal sealed class SourceFrameRange
 {
-    public int SourceStart;
     public int Start;
     public int End;
     public PixelSize Size;

@@ -112,7 +112,7 @@ internal sealed class DeckOutput : IDisposable
         finally { ClosePart(); }
     }
 
-    public ResolutionReport VerifyResolution(IList<SourceFrameRange> source, IList<FrameTimestamp> timestamps)
+    public ResolutionReport VerifyResolution(IList<SourceFrameRange> source, IList<FrameTimestamp> timestamps, IList<int> frameIndexes)
     {
         string singleDeckName = split ? null : Path.GetFileName(destination);
         using (var csv = new StreamWriter(Path.Combine(staging, ReportFileName), false, new UTF8Encoding(true)))
@@ -128,13 +128,17 @@ internal sealed class DeckOutput : IDisposable
                 savePicture = (frame, picture) => SavePicture(pictures, frame, picture, buffer);
             }
 
-            csv.WriteLine("Frame,Original timestamp (s),PowerPoint file,Slide,Original width (px),Original height (px),Exported width (px),Exported height (px)");
+            csv.Write("Frame,Original timestamp (s),PowerPoint file,Slide,Original width (px),Original height (px),Exported width (px),Exported height (px)");
+            csv.WriteLine(frameIndexes == null ? "" : ",Source frame");
             return ResolutionVerifier.Verify(parts, source, cancellation, (frame, deckName, slide, original, exported) =>
             {
                 // Use a relative path so the column identifies the deck even after the folder moves.
                 string fileName = (singleDeckName ?? deckName).Replace("\"", "\"\"");
-                csv.WriteLine(string.Format(CultureInfo.InvariantCulture, "{0},{1:0.000000000},\".\\{2}\",{3},{4},{5},{6},{7}",
+                csv.Write(string.Format(CultureInfo.InvariantCulture, "{0},{1:0.000000000},\".\\{2}\",{3},{4},{5},{6},{7}",
                     frame, timestamps[frame - 1].Seconds, fileName, slide, original.Width, original.Height, exported.Width, exported.Height));
+                if (frameIndexes != null)
+                    csv.Write("," + (frameIndexes[frame - 1] + 1).ToString(CultureInfo.InvariantCulture));
+                csv.WriteLine();
             }, savePicture);
         }
     }
