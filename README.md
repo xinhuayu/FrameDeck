@@ -2,6 +2,8 @@
 
 FrameDeck converts a video into PowerPoint on 64-bit Windows 10 and 11. It embeds one lossless PNG per slide at the frame’s original pixel dimensions, in playback order.
 
+**[Download FrameDeck v1.7.0 for Windows (64-bit ZIP)](https://github.com/xinhuayu/FrameDeck/releases/download/v1.7.0/FrameDeck-v1.7-Windows-x64.zip)**
+
 ## Run the release
 
 Download the Windows ZIP from the [v1.7.0 release](https://github.com/xinhuayu/FrameDeck/releases/tag/v1.7.0), extract it, and double-click the executable. PowerPoint is optional for creating the decks.
