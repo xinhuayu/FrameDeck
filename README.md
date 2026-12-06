@@ -8,6 +8,8 @@ Download the Windows ZIP from the [v1.7.0 release](https://github.com/xinhuayu/F
 
 The released app runs offline. During an export, FrameDeck extracts its bundled `ffmpeg.exe` to a temporary folder and runs it to decode the video. It cleans up the temporary files when the export ends. Select **FFmpeg source and license** in the app to save the bundled source archive, license, and build notes.
 
+[Download the FFmpeg 9.1 source and license ZIP](https://github.com/xinhuayu/FrameDeck/releases/download/v1.7.0/FFmpeg-9.1-source-and-license.zip)
+
 Choose a video, then select **Create PowerPoint**. You can set a start and end time, or split the export by duration, file size, or slide count. The start time is included and the end time is excluded. Leave the end blank to export through the last frame.
 
 FrameDeck checks every embedded PNG’s dimensions and saves a verification CSV. Its timestamps are in seconds from the beginning of the full video. Enable **Save frame ZIP** to package the same PNGs in the ZIP’s `Pictures/` folder. The default filenames are `xx_00001.png`, `xx_00002.png`, and so on.
