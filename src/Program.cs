@@ -12,7 +12,7 @@ using System.Windows.Forms;
 [assembly: AssemblyTitle("FrameDeck")]
 [assembly: AssemblyDescription("Convert every frame of a video into a PowerPoint slide")]
 [assembly: AssemblyProduct("FrameDeck")]
-[assembly: AssemblyVersion("1.8.0.0")]
+[assembly: AssemblyVersion("1.9.1.0")]
 
 internal static class Program
 {
@@ -36,6 +36,7 @@ internal sealed class FrameDeckWindow : Form
 
     private readonly Label videoName;
     private readonly Label videoHint;
+    private readonly Label frameScope;
     private readonly Label status;
     private readonly Label statusDetail;
     private readonly Label outputPath;
@@ -72,7 +73,7 @@ internal sealed class FrameDeckWindow : Form
         AutoScaleMode = AutoScaleMode.Dpi;
         Text = "FrameDeck";
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
-        ClientSize = new Size(676, 510);
+        ClientSize = new Size(676, 572);
         StartPosition = FormStartPosition.CenterScreen;
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
@@ -96,15 +97,11 @@ internal sealed class FrameDeckWindow : Form
             Color.FromArgb(220, 230, 250), false));
 
         Controls.Add(MakeLabel("Source video", 28, 125, 436, 24, 11, Ink, true));
-        browseFrames = MakeButton("Preview frames…", 487, 119, 161, false);
-        browseFrames.Height = 29;
-        browseFrames.Enabled = false;
-        browseFrames.Click += (sender, args) => PickFrames();
-        Controls.Add(browseFrames);
         var drop = new Panel
         {
             Bounds = new Rectangle(28, 153, 620, 73),
             BackColor = Light,
+            TabIndex = 0,
             AllowDrop = true
         };
         drop.Paint += (sender, args) =>
@@ -124,130 +121,140 @@ internal sealed class FrameDeckWindow : Form
         browse.Click += (sender, args) => BrowseForVideo();
         drop.Controls.Add(browse);
 
+        frameScope = MakeLabel("All frames by default", 28, 235, 320, 46, 10, Muted, false);
+        Controls.Add(frameScope);
+        browseFrames = MakeButton("Preview and select frames (optional)…", 358, 235, 290, false);
+        browseFrames.Height = 46;
+        browseFrames.TabIndex = 1;
+        browseFrames.Enabled = false;
+        browseFrames.Click += (sender, args) => PickFrames();
+        Controls.Add(browseFrames);
+
         extractRange = new CheckBox
         {
             Text = "Extract a time range",
-            Bounds = new Rectangle(28, 232, 189, 32),
-            TabIndex = 1
+            Bounds = new Rectangle(28, 294, 189, 32),
+            TabIndex = 2
         };
         Controls.Add(extractRange);
-        Controls.Add(MakeLabel("Start", 225, 231, 42, 32, 10, Muted, false));
+        Controls.Add(MakeLabel("Start", 225, 293, 42, 32, 10, Muted, false));
         startTime = new TextBox
         {
             Text = "00:00:00",
-            Bounds = new Rectangle(267, 236, 108, 26),
+            Bounds = new Rectangle(267, 298, 108, 26),
             AccessibleName = "Start time",
-            Enabled = false,
-            TabIndex = 2
-        };
-        Controls.Add(startTime);
-        Controls.Add(MakeLabel("End", 394, 231, 34, 32, 10, Muted, false));
-        endTime = new TextBox
-        {
-            Bounds = new Rectangle(429, 236, 108, 26),
-            AccessibleName = "End time",
             Enabled = false,
             TabIndex = 3
         };
+        Controls.Add(startTime);
+        Controls.Add(MakeLabel("End", 394, 293, 34, 32, 10, Muted, false));
+        endTime = new TextBox
+        {
+            Bounds = new Rectangle(429, 298, 108, 26),
+            AccessibleName = "End time",
+            Enabled = false,
+            TabIndex = 4
+        };
         Controls.Add(endTime);
-        Controls.Add(MakeLabel("optional", 547, 231, 90, 32, 9, Muted, false));
+        Controls.Add(MakeLabel("optional", 547, 293, 90, 32, 9, Muted, false));
         tip.SetToolTip(startTime, "Use HH:MM:SS or seconds. Frames at the start time are included.");
         tip.SetToolTip(endTime, "Use HH:MM:SS or seconds. Leave blank for the rest of the video. Frames at the end time are excluded.");
         extractRange.CheckedChanged += (sender, args) =>
         {
             startTime.Enabled = extractRange.Checked;
             endTime.Enabled = extractRange.Checked;
+            UpdateFrameScope();
         };
 
         split = new CheckBox
         {
             Text = "Limit duration",
-            Bounds = new Rectangle(28, 268, 189, 32),
-            TabIndex = 4
+            Bounds = new Rectangle(28, 330, 189, 32),
+            TabIndex = 5
         };
         Controls.Add(split);
 
         minutes = new NumericUpDown
         {
             AccessibleName = "Minutes per file",
-            Bounds = new Rectangle(225, 271, 74, 28),
+            Bounds = new Rectangle(225, 333, 74, 28),
             DecimalPlaces = 1,
             Increment = 0.5m,
             Minimum = 0.1m,
             Maximum = 1440,
             Value = 3,
             Enabled = false,
-            TabIndex = 5,
+            TabIndex = 6,
             TextAlign = HorizontalAlignment.Right
         };
         Controls.Add(minutes);
-        Controls.Add(MakeLabel("minutes per file", 307, 267, 132, 32, 10, Muted, false));
+        Controls.Add(MakeLabel("minutes per file", 307, 329, 132, 32, 10, Muted, false));
         split.CheckedChanged += (sender, args) => minutes.Enabled = split.Checked;
 
         limitSize = new CheckBox
         {
             Text = "Limit file size",
-            Bounds = new Rectangle(28, 303, 189, 32),
-            TabIndex = 6
+            Bounds = new Rectangle(28, 365, 189, 32),
+            TabIndex = 7
         };
         Controls.Add(limitSize);
 
         maximumMegabytes = new NumericUpDown
         {
             AccessibleName = "Maximum megabytes per file",
-            Bounds = new Rectangle(225, 306, 74, 28),
+            Bounds = new Rectangle(225, 368, 74, 28),
             DecimalPlaces = 1,
             Increment = 10,
             Minimum = 0.1m,
             Maximum = 9999,
             Value = 100,
             Enabled = false,
-            TabIndex = 7,
+            TabIndex = 8,
             TextAlign = HorizontalAlignment.Right
         };
         Controls.Add(maximumMegabytes);
-        Controls.Add(MakeLabel("MB per file", 307, 302, 132, 32, 10, Muted, false));
+        Controls.Add(MakeLabel("MB per file", 307, 364, 132, 32, 10, Muted, false));
         limitSize.CheckedChanged += (sender, args) => maximumMegabytes.Enabled = limitSize.Checked;
         tip.SetToolTip(maximumMegabytes, "1 MB is 1,000,000 bytes. The limit applies to the finished PowerPoint file.");
 
         limitSlides = new CheckBox
         {
             Text = "Limit slide count",
-            Bounds = new Rectangle(28, 338, 189, 32),
-            TabIndex = 8
+            Bounds = new Rectangle(28, 400, 189, 32),
+            TabIndex = 9
         };
         Controls.Add(limitSlides);
 
         maximumSlides = new NumericUpDown
         {
             AccessibleName = "Maximum slides per file",
-            Bounds = new Rectangle(225, 341, 74, 28),
+            Bounds = new Rectangle(225, 403, 74, 28),
             Minimum = 1,
             Maximum = int.MaxValue,
             Value = 300,
             Enabled = false,
-            TabIndex = 9,
+            TabIndex = 10,
             TextAlign = HorizontalAlignment.Right
         };
         Controls.Add(maximumSlides);
-        Controls.Add(MakeLabel("slides per file", 307, 337, 132, 32, 10, Muted, false));
+        Controls.Add(MakeLabel("slides per file", 307, 399, 132, 32, 10, Muted, false));
         limitSlides.CheckedChanged += (sender, args) => maximumSlides.Enabled = limitSlides.Checked;
 
         savePictures = new CheckBox
         {
             Text = "Save frame ZIP",
-            Bounds = new Rectangle(450, 268, 198, 32),
-            TabIndex = 10
+            Bounds = new Rectangle(450, 330, 198, 32),
+            TabIndex = 11
         };
         Controls.Add(savePictures);
-        Controls.Add(MakeLabel("Prefix", 450, 302, 58, 32, 10, Muted, false));
+        Controls.Add(MakeLabel("Prefix", 450, 364, 58, 32, 10, Muted, false));
         picturePrefixInput = new TextBox
         {
             Text = "xx",
-            Bounds = new Rectangle(511, 306, 137, 26),
+            Bounds = new Rectangle(511, 368, 137, 26),
             AccessibleName = "Picture filename prefix",
             Enabled = false,
-            TabIndex = 11
+            TabIndex = 12
         };
         Controls.Add(picturePrefixInput);
         tip.SetToolTip(savePictures, "Saves the selected PNGs in a Pictures folder inside one ZIP.");
@@ -259,15 +266,15 @@ internal sealed class FrameDeckWindow : Form
             picturePrefixInput.Enabled = activeConversion == null && savePictures.Checked;
         };
 
-        create = MakeButton("Create PowerPoint…", 28, 381, 178, true);
-        create.TabIndex = 12;
+        create = MakeButton("Create PowerPoint…", 28, 443, 178, true);
+        create.TabIndex = 13;
         create.Enabled = false;
         create.Click += ConvertVideo;
         Controls.Add(create);
         AcceptButton = create;
 
-        secondary = MakeButton("Open deck", 218, 381, 128, false);
-        secondary.TabIndex = 13;
+        secondary = MakeButton("Open deck", 218, 443, 128, false);
+        secondary.TabIndex = 14;
         secondary.Visible = false;
         secondary.Click += (sender, args) =>
         {
@@ -278,8 +285,8 @@ internal sealed class FrameDeckWindow : Form
         };
         Controls.Add(secondary);
 
-        openCsv = MakeButton("Open CSV", 358, 381, 118, false);
-        openCsv.TabIndex = 14;
+        openCsv = MakeButton("Open CSV", 358, 443, 118, false);
+        openCsv.TabIndex = 15;
         openCsv.Visible = false;
         openCsv.Click += (sender, args) => OpenSavedFile(lastExport.CsvPath);
         Controls.Add(openCsv);
@@ -287,11 +294,11 @@ internal sealed class FrameDeckWindow : Form
         openPictures = new LinkLabel
         {
             Text = "Open frame ZIP",
-            Bounds = new Rectangle(450, 338, 198, 32),
+            Bounds = new Rectangle(450, 400, 198, 32),
             TextAlign = ContentAlignment.MiddleLeft,
             LinkColor = Accent,
             Font = new Font("Segoe UI", 10),
-            TabIndex = 15,
+            TabIndex = 16,
             Visible = false
         };
         openPictures.LinkClicked += (sender, args) => OpenSavedFile(lastExport.PicturesZipPath);
@@ -300,26 +307,26 @@ internal sealed class FrameDeckWindow : Form
         var engineSource = new LinkLabel
         {
             Text = "FFmpeg source and license",
-            Bounds = new Rectangle(487, 388, 161, 29),
+            Bounds = new Rectangle(487, 450, 161, 29),
             TextAlign = ContentAlignment.MiddleRight,
             LinkColor = Accent,
             Font = new Font("Segoe UI", 9),
-            TabIndex = 16
+            TabIndex = 17
         };
         engineSource.LinkClicked += (sender, args) => SaveEngineSource();
         Controls.Add(engineSource);
 
-        status = MakeLabel("Choose a video to get started.", 28, 433, 620, 24, 10, Ink, true);
+        status = MakeLabel("Choose a video to get started.", 28, 495, 620, 24, 10, Ink, true);
         status.AccessibleName = "Conversion status";
         Controls.Add(status);
-        statusDetail = MakeLabel("Long videos can produce very large PowerPoint files.", 28, 459, 620, 23, 9, Muted, false);
+        statusDetail = MakeLabel("Long videos can produce very large PowerPoint files.", 28, 521, 620, 23, 9, Muted, false);
         Controls.Add(statusDetail);
-        outputPath = MakeLabel("", 28, 482, 620, 21, 9, Muted, false);
+        outputPath = MakeLabel("", 28, 544, 620, 21, 9, Muted, false);
         outputPath.Visible = false;
         Controls.Add(outputPath);
         progress = new ProgressBar
         {
-            Bounds = new Rectangle(28, 472, 620, 6),
+            Bounds = new Rectangle(28, 534, 620, 6),
             Style = ProgressBarStyle.Marquee,
             MarqueeAnimationSpeed = 28,
             Visible = false,
@@ -328,6 +335,17 @@ internal sealed class FrameDeckWindow : Form
         Controls.Add(progress);
         FormClosing += StopBeforeClosing;
         ResumeLayout(false);
+    }
+
+    protected override void OnLoad(EventArgs args)
+    {
+        base.OnLoad(args);
+        int availableHeight = Screen.FromControl(this).WorkingArea.Height;
+        if (Height > availableHeight)
+        {
+            AutoScroll = true;
+            Height = availableHeight;
+        }
     }
 
     private static Label MakeLabel(string text, int x, int y, int width, int height, float size, Color color, bool bold)
@@ -403,6 +421,7 @@ internal sealed class FrameDeckWindow : Form
     {
         inputPath = path;
         videoName.Text = Path.GetFileName(path);
+        videoHint.Text = Path.GetDirectoryName(path);
         tip.SetToolTip(videoName, path);
         tip.SetToolTip(videoHint, path);
         browseFrames.Enabled = true;
@@ -425,8 +444,7 @@ internal sealed class FrameDeckWindow : Form
     {
         frameSelection = selection;
         lastExport = null;
-        videoHint.Text = selection == null ? Path.GetDirectoryName(inputPath)
-            : string.Format("{0:N0} {1} selected for PowerPoint and ZIP", selection.Count, selection.Count == 1 ? "frame" : "frames");
+        UpdateFrameScope();
         secondary.Visible = false;
         openCsv.Visible = false;
         openPictures.Visible = false;
@@ -434,6 +452,14 @@ internal sealed class FrameDeckWindow : Form
         UpdatePictureControls();
         SetStatus("Ready to create a deck.", selection == null ? "Long videos can produce very large PowerPoint files."
             : "If enabled, the time range also applies to the checked frames.");
+    }
+
+    private void UpdateFrameScope()
+    {
+        frameScope.Text = frameSelection == null
+            ? (extractRange.Checked ? "All frames in the time range" : "All frames by default")
+            : string.Format("{0:N0} {1} selected for PowerPoint and ZIP", frameSelection.Count,
+                frameSelection.Count == 1 ? "frame" : "frames");
     }
 
     private void UpdatePictureControls()

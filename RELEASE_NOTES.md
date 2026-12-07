@@ -1,10 +1,10 @@
-# FrameDeck 1.8.0
+# FrameDeck 1.9.1
 
-Extract `FrameDeck-v1.8-Windows-x64.zip` and run the included executable on 64-bit Windows. The executable is unsigned and includes FFmpeg for offline use.
+Extract `FrameDeck-v1.9.1-Windows-x64.zip` and run the included executable on 64-bit Windows. The executable is unsigned and includes FFmpeg for offline use.
 
-- **Preview frames** opens an optional picker with per-frame checkboxes, playback timestamps, and navigation by frame number.
-- Picked frames are exported in playback order to PowerPoint and a ZIP of full-resolution PNGs inside `Pictures/`. Selected exports also record each source frame number in the verification CSV.
-- Time range, duration, file size, and slide count limits apply to selected exports.
-- FrameDeck checks the source file when exporting a selection and asks you to reopen the picker if it detects a replacement.
+- **Create PowerPoint** exports all frames by default. The optional frame picker opens from the right side of the main window, below the video file row.
+- Drag the timeline to scrub, step through the video one frame at a time, or click one of 11 nearby thumbnails to enlarge it.
+- Open **Inspect full resolution** to examine a frame at 100% and check **Include this frame** in either view.
+- Selected frames export in playback order to PowerPoint and a ZIP of full-resolution PNGs. The verification CSV records each source frame number, original timestamp, and frame dimensions.
 
-The audit used a 4K test video with variable frame timing and independently generated reference images. It checked slide order, embedded PNG pixels, ZIP contents, and CSV dimensions and timestamps, including split decks and a trimmed export.
+This release was tested by scrubbing a 9,000-frame video and verifying selected 4K exports against their source images and timestamps. The all-frame export and the **Use all frames** reset were also tested.

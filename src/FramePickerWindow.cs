@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
-using System.Globalization;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
@@ -9,30 +8,37 @@ using System.Windows.Forms;
 
 internal sealed class FramePickerWindow : Form
 {
-    private const int PageSize = 8;
+    private const int ThumbnailCount = 11;
+    private const int PageStride = 14;
+    private const int PageOverlap = ThumbnailCount / 2;
+    private const int PageLength = PageStride + 2 * PageOverlap;
     private readonly string video;
     private readonly FrameSelection initialSelection;
     private readonly HashSet<int> checks = new HashSet<int>();
     private readonly VideoEngine engine = new VideoEngine();
     private readonly CancellationTokenSource lifetime = new CancellationTokenSource();
-    private readonly DataGridView grid;
+    private readonly System.Windows.Forms.Timer scrubDelay = new System.Windows.Forms.Timer { Interval = 100 };
+    private readonly FrameThumbnail[] thumbnails = new FrameThumbnail[ThumbnailCount];
     private readonly PictureBox picture;
     private readonly Label placeholder;
     private readonly Label frameDetail;
     private readonly Label status;
     private readonly CheckBox include;
+    private readonly TrackBar timeline;
     private readonly NumericUpDown jump;
     private readonly Button previous;
     private readonly Button next;
     private readonly Button go;
+    private readonly Button inspect;
     private readonly Button apply;
     private FileStream sourceHandle;
     private FileInfo sourceInfo;
     private FrameIndex frames;
-    private IList<byte[]> previewPage;
+    private IList<byte[]> previewBytes;
+    private Bitmap[] previewImages;
     private int previewStart = -1;
     private int loadingStart = -1;
-    private int displayed = -1;
+    private int current = -1;
     private bool updatingInclude;
     private bool closing;
     private Task activeWork;
@@ -48,65 +54,32 @@ internal sealed class FramePickerWindow : Form
         AutoScaleDimensions = new SizeF(96, 96);
         AutoScaleMode = AutoScaleMode.Dpi;
         Text = "Preview and select frames";
-        ClientSize = new Size(950, 560);
+        ClientSize = new Size(1000, 670);
+        MinimumSize = new Size(690, 485);
         Font = new Font("Segoe UI", 9.5f);
         BackColor = Color.White;
         ForeColor = Color.FromArgb(24, 32, 49);
         StartPosition = FormStartPosition.CenterParent;
-        MinimumSize = new Size(725, 440);
         ShowInTaskbar = false;
 
         const AnchorStyles acrossTop = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
         const AnchorStyles acrossBottom = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
         const AnchorStyles bottomLeft = AnchorStyles.Bottom | AnchorStyles.Left;
         const AnchorStyles bottomRight = AnchorStyles.Bottom | AnchorStyles.Right;
+
         var fileName = MakeText(Path.GetFileName(video));
         fileName.Font = new Font("Segoe UI", 13, FontStyle.Bold);
-        Place(fileName, new Rectangle(16, 12, 918, 30), acrossTop);
-        Place(MakeText("Check the frames you want to export to PowerPoint and a PNG ZIP."),
-            new Rectangle(16, 44, 918, 26), acrossTop);
-
-        grid = new DataGridView
-        {
-            AccessibleName = "Video frames",
-            VirtualMode = true,
-            AllowUserToAddRows = false,
-            AllowUserToDeleteRows = false,
-            AllowUserToResizeRows = false,
-            RowHeadersVisible = false,
-            MultiSelect = false,
-            SelectionMode = DataGridViewSelectionMode.FullRowSelect,
-            EditMode = DataGridViewEditMode.EditOnEnter,
-            ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.AutoSize,
-            AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill,
-            BackgroundColor = Color.White
-        };
-        grid.Columns.Add(new DataGridViewCheckBoxColumn { HeaderText = "Include", FillWeight = 29, SortMode = DataGridViewColumnSortMode.NotSortable });
-        grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Frame", ReadOnly = true, FillWeight = 28, SortMode = DataGridViewColumnSortMode.NotSortable });
-        grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Time (s)", ReadOnly = true, FillWeight = 43, SortMode = DataGridViewColumnSortMode.NotSortable });
-        grid.CellValueNeeded += GetCellValue;
-        grid.CellValuePushed += (sender, args) =>
-        {
-            if (args.ColumnIndex == 0 && args.RowIndex >= 0)
-                SetIncluded(args.RowIndex, args.Value is bool && (bool)args.Value);
-        };
-        grid.CurrentCellDirtyStateChanged += (sender, args) =>
-        {
-            if (grid.IsCurrentCellDirty)
-                grid.CommitEdit(DataGridViewDataErrorContexts.Commit);
-        };
-        grid.CurrentCellChanged += (sender, args) => Navigate();
-        Place(grid, new Rectangle(16, 80, 268, 416), AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left);
-
+        Place(fileName, new Rectangle(16, 10, 968, 29), acrossTop);
         frameDetail = MakeText("Frame preview");
-        Place(frameDetail, new Rectangle(300, 78, 476, 29), acrossTop);
+        Place(frameDetail, new Rectangle(16, 44, 770, 29), acrossTop);
         include = new CheckBox { Text = "Include this frame" };
         include.CheckedChanged += (sender, args) =>
         {
-            if (!updatingInclude && ActiveFrame >= 0)
-                SetIncluded(ActiveFrame, include.Checked);
+            if (!updatingInclude && current >= 0)
+                SetIncluded(current, include.Checked);
         };
-        Place(include, new Rectangle(790, 78, 144, 29), AnchorStyles.Top | AnchorStyles.Right);
+        Place(include, new Rectangle(812, 44, 172, 29), AnchorStyles.Top | AnchorStyles.Right);
+
         var canvas = new Panel { BackColor = Color.FromArgb(21, 27, 42) };
         picture = new PictureBox { Dock = DockStyle.Fill, SizeMode = PictureBoxSizeMode.Zoom, AccessibleName = "Current frame preview" };
         placeholder = MakeText("Reading the video…");
@@ -115,12 +88,36 @@ internal sealed class FramePickerWindow : Form
         placeholder.ForeColor = Color.White;
         canvas.Controls.Add(picture);
         canvas.Controls.Add(placeholder);
-        Place(canvas, new Rectangle(300, 110, 634, 347),
-            AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right);
+        Place(canvas, new Rectangle(16, 79, 968, 367), acrossTop | AnchorStyles.Bottom);
 
-        previous = MakeButton("Previous", () => MoveTo(ActiveFrame - 1));
-        next = MakeButton("Next", () => MoveTo(ActiveFrame + 1));
-        jump = new NumericUpDown { Minimum = 1, Maximum = 1, AccessibleName = "Frame number" };
+        var strip = new TableLayoutPanel { ColumnCount = ThumbnailCount, RowCount = 1, AccessibleName = "Nearby frames" };
+        for (int i = 0; i < thumbnails.Length; i++)
+        {
+            strip.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / ThumbnailCount));
+            var thumb = new FrameThumbnail();
+            thumb.Click += (sender, args) => MoveTo(thumb.Frame);
+            thumbnails[i] = thumb;
+            strip.Controls.Add(thumb, i, 0);
+        }
+        Place(strip, new Rectangle(16, 453, 968, 86), acrossBottom);
+
+        timeline = new TrackBar
+        {
+            AutoSize = false,
+            Minimum = 0,
+            Maximum = 0,
+            TickStyle = TickStyle.None,
+            SmallChange = 1,
+            AccessibleName = "Frame timeline",
+            AccessibleDescription = "Drag to scrub the video. Use the arrow keys to move one frame at a time."
+        };
+        timeline.Scroll += (sender, args) => MoveTo(timeline.Value);
+        scrubDelay.Tick += LoadPreview;
+        Place(timeline, new Rectangle(12, 542, 976, 31), acrossBottom);
+
+        previous = MakeButton("Previous", () => MoveTo(current - 1));
+        next = MakeButton("Next", () => MoveTo(current + 1));
+        jump = new NumericUpDown { Minimum = 1, Maximum = 1, AccessibleName = "Frame number", ThousandsSeparator = true };
         jump.KeyDown += (sender, args) =>
         {
             if (args.KeyCode == Keys.Enter)
@@ -130,28 +127,28 @@ internal sealed class FramePickerWindow : Form
             }
         };
         go = MakeButton("Go to frame", () => MoveTo((int)jump.Value - 1));
-        Place(previous, new Rectangle(300, 465, 80, 31), bottomLeft);
-        Place(next, new Rectangle(388, 465, 62, 31), bottomLeft);
-        Place(jump, new Rectangle(464, 468, 78, 28), bottomLeft);
-        Place(go, new Rectangle(550, 465, 98, 31), bottomLeft);
+        inspect = MakeButton("Inspect full resolution…", InspectFrame);
+        Place(previous, new Rectangle(16, 579, 83, 32), bottomLeft);
+        Place(next, new Rectangle(106, 579, 63, 32), bottomLeft);
+        Place(jump, new Rectangle(185, 582, 99, 28), bottomLeft);
+        Place(go, new Rectangle(291, 579, 107, 32), bottomLeft);
+        Place(inspect, new Rectangle(797, 579, 187, 32), bottomRight);
 
         status = MakeText("Reading frame numbers and timestamps…");
-        Place(status, new Rectangle(16, 510, 515, 34), acrossBottom);
+        Place(status, new Rectangle(16, 626, 508, 33), acrossBottom);
         var cancel = MakeButton("Cancel", () => DialogResult = DialogResult.Cancel);
         CancelButton = cancel;
-        Place(cancel, new Rectangle(551, 510, 81, 34), bottomRight);
+        Place(cancel, new Rectangle(602, 626, 80, 33), bottomRight);
         Place(MakeButton("Use all frames", () => DialogResult = DialogResult.OK),
-            new Rectangle(641, 510, 120, 34), bottomRight);
+            new Rectangle(691, 626, 120, 33), bottomRight);
         apply = MakeButton("Use selected frames", ApplySelection);
         apply.BackColor = Color.FromArgb(57, 68, 179);
         apply.ForeColor = Color.White;
         apply.UseVisualStyleBackColor = false;
-        Place(apply, new Rectangle(770, 510, 164, 34), bottomRight);
-        UpdateNavigation();
+        Place(apply, new Rectangle(820, 626, 164, 33), bottomRight);
+        UpdateControls();
         ResumeLayout(false);
     }
-
-    private int ActiveFrame { get { return grid.CurrentCell == null ? -1 : grid.CurrentCell.RowIndex; } }
 
     private static Label MakeText(string text)
     {
@@ -206,9 +203,8 @@ internal sealed class FramePickerWindow : Form
                 }
                 catch (InvalidDataException) { }
             }
-            grid.RowCount = frames.Count;
+            timeline.Maximum = frames.Count - 1;
             jump.Maximum = frames.Count;
-            UpdateSelectionCount();
             MoveTo(checks.Count > 0 && initialSelection.FirstFrame < frames.Count ? initialSelection.FirstFrame : 0);
         }
         catch (OperationCanceledException) { }
@@ -223,141 +219,165 @@ internal sealed class FramePickerWindow : Form
         }
     }
 
-    private void GetCellValue(object sender, DataGridViewCellValueEventArgs args)
-    {
-        if (frames == null || args.RowIndex < 0 || args.RowIndex >= frames.Count)
-            return;
-        if (args.ColumnIndex == 0)
-            args.Value = checks.Contains(args.RowIndex);
-        else if (args.ColumnIndex == 1)
-            args.Value = (args.RowIndex + 1).ToString("N0", CultureInfo.CurrentCulture);
-        else
-            args.Value = frames[args.RowIndex].Seconds.ToString("0.000000", CultureInfo.CurrentCulture);
-    }
-
     private void SetIncluded(int index, bool value)
     {
         if (value)
             checks.Add(index);
         else
             checks.Remove(index);
-        grid.InvalidateCell(0, index);
-        UpdateSelectionCount();
-        UpdateNavigation();
+        UpdateControls();
+        RenderThumbnails();
     }
 
     private void MoveTo(int index)
     {
-        if (frames != null && index >= 0 && index < frames.Count)
-        {
-            grid.CurrentCell = grid[1, index];
-            Navigate();
-        }
+        if (closing || frames == null || index < 0 || index >= frames.Count || index == current)
+            return;
+
+        current = index;
+        timeline.Value = current;
+        jump.Value = current + 1;
+        frameDetail.Text = string.Format("Frame {0:N0} of {1:N0}   ·   {2:0.000000} s",
+            current + 1, frames.Count, frames[current].Seconds);
+        RenderPreview();
+        int first = PageStart(current);
+        scrubDelay.Stop();
+        if (first != previewStart && (previewCancellation == null || loadingStart != first))
+            scrubDelay.Start();
     }
 
-    private void UpdateSelectionCount()
+    private void UpdateControls()
     {
-        status.Text = string.Format("{0:N0} of {1:N0} frames selected", checks.Count, frames.Count);
-        apply.Enabled = checks.Count > 0;
-    }
-
-    private void UpdateNavigation()
-    {
-        int index = ActiveFrame;
-        bool ready = frames != null && index >= 0;
-        previous.Enabled = ready && index > 0;
-        next.Enabled = ready && index + 1 < frames.Count;
-        jump.Enabled = go.Enabled = include.Enabled = ready;
+        bool ready = current >= 0;
+        previous.Enabled = ready && current > 0;
+        next.Enabled = ready && current < frames.Count - 1;
+        timeline.Enabled = ready && frames.Count > 1;
+        jump.Enabled = go.Enabled = ready;
+        include.Enabled = ready && picture.Image != null;
+        inspect.Enabled = ready;
         apply.Enabled = ready && checks.Count > 0;
+        if (ready)
+            status.Text = string.Format("{0:N0} of {1:N0} frames selected", checks.Count, frames.Count);
         updatingInclude = true;
-        include.Checked = ready && checks.Contains(index);
+        include.Checked = ready && checks.Contains(current);
         updatingInclude = false;
     }
 
-    private async void Navigate()
+    private int PageStart(int index)
     {
-        if (closing)
+        return Math.Min(Math.Max(0, index / PageStride * PageStride - PageOverlap),
+            Math.Max(0, frames.Count - PageLength));
+    }
+
+    private async void LoadPreview(object sender, EventArgs args)
+    {
+        scrubDelay.Stop();
+        int first = PageStart(current);
+        if (first == previewStart)
             return;
-        UpdateNavigation();
-        if (frames == null || ActiveFrame < 0)
-            return;
-        int index = ActiveFrame;
-        frameDetail.Text = string.Format("Frame {0:N0} of {1:N0}   ·   {2:0.000000} s", index + 1, frames.Count, frames[index].Seconds);
-        jump.Value = index + 1;
-        if (TryDisplay(index))
-            return;
-        ClearPreview("Loading preview…");
         if (previewCancellation != null)
         {
-            if (loadingStart != index / PageSize * PageSize)
+            if (first != loadingStart)
                 previewCancellation.Cancel();
             return;
         }
 
-        while (!closing && (index = ActiveFrame) >= 0 && !TryDisplay(index))
+        loadingStart = first;
+        int count = Math.Min(PageLength, frames.Count - first);
+        using (var cancel = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token))
         {
-            int first = index / PageSize * PageSize;
-            int count = Math.Min(PageSize, frames.Count - first);
-            loadingStart = first;
-            using (var cancel = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token))
+            previewCancellation = cancel;
+            try
             {
-                previewCancellation = cancel;
-                try
+                var work = Task.Run(() => Conversion.ReadPreview(engine.Executable, video, frames, first, count, cancel.Token));
+                activeWork = work;
+                IList<byte[]> page = await work;
+                if (closing)
+                    return;
+                if (first == PageStart(current))
                 {
-                    var work = Task.Run(() => Conversion.ReadPreview(engine.Executable, video, frames, first, count, cancel.Token));
-                    activeWork = work;
-                    IList<byte[]> page = await work;
-                    if (closing)
-                        return;
-                    previewPage = page;
+                    ClearPreviewImages();
                     previewStart = first;
-                }
-                catch (OperationCanceledException) { }
-                catch (Exception error)
-                {
-                    if (!closing && ActiveFrame / PageSize * PageSize == first)
-                    {
-                        ClearPreview(error.Message);
-                        return;
-                    }
-                }
-                finally
-                {
-                    previewCancellation = null;
-                    activeWork = null;
+                    previewBytes = page;
+                    previewImages = new Bitmap[page.Count];
+                    RenderPreview();
                 }
             }
+            catch (OperationCanceledException) { }
+            catch (Exception error)
+            {
+                if (!closing && first == PageStart(current) && picture.Image == null)
+                    placeholder.Text = error.Message;
+            }
+            finally
+            {
+                previewCancellation = null;
+                activeWork = null;
+            }
+            if (!closing && PageStart(current) != previewStart
+                && (PageStart(current) != first || cancel.IsCancellationRequested) && !scrubDelay.Enabled)
+                scrubDelay.Start();
         }
     }
 
-    private bool TryDisplay(int index)
+    private Bitmap ImageFor(int index)
     {
-        if (previewPage == null || index < previewStart || index >= previewStart + previewPage.Count)
-            return false;
-        if (displayed != index)
+        int offset = index - previewStart;
+        if (previewImages == null || offset < 0 || offset >= previewImages.Length)
+            return null;
+        if (previewImages[offset] == null)
         {
-            var old = picture.Image;
-            using (var stream = new MemoryStream(previewPage[index - previewStart]))
+            using (var stream = new MemoryStream(previewBytes[offset]))
             using (Image image = Image.FromStream(stream))
-                picture.Image = new Bitmap(image);
-            if (old != null)
-                old.Dispose();
-            displayed = index;
+                previewImages[offset] = new Bitmap(image);
         }
-        placeholder.Visible = false;
-        return true;
+        return previewImages[offset];
     }
 
-    private void ClearPreview(string message)
+    private void RenderPreview()
     {
-        placeholder.Text = message;
-        placeholder.Visible = true;
-        placeholder.BringToFront();
-        var old = picture.Image;
+        picture.Image = ImageFor(current);
+        placeholder.Text = "Loading preview…";
+        placeholder.Visible = picture.Image == null;
+        if (placeholder.Visible)
+            placeholder.BringToFront();
+        UpdateControls();
+        RenderThumbnails();
+    }
+
+    private void RenderThumbnails()
+    {
+        int first = Math.Min(Math.Max(0, current - ThumbnailCount / 2), Math.Max(0, frames.Count - ThumbnailCount));
+        for (int i = 0; i < thumbnails.Length; i++)
+        {
+            int index = first + i;
+            thumbnails[i].Bind(index < frames.Count ? index : -1, ImageFor(index), index == current, checks.Contains(index));
+        }
+    }
+
+    private void ClearPreviewImages()
+    {
         picture.Image = null;
-        if (old != null)
-            old.Dispose();
-        displayed = -1;
+        foreach (FrameThumbnail thumbnail in thumbnails)
+            thumbnail.ClearImage();
+        if (previewImages != null)
+            foreach (Bitmap image in previewImages)
+                if (image != null)
+                    image.Dispose();
+        previewImages = null;
+        previewBytes = null;
+    }
+
+    private void InspectFrame()
+    {
+        int index = current;
+        using (var inspector = new FrameInspectionWindow(frameDetail.Text, checks.Contains(index),
+            value => SetIncluded(index, value),
+            token => Conversion.ReadPreview(engine.Executable, video, frames, index, 1, token, true)[0]))
+        {
+            inspector.Icon = Icon;
+            inspector.ShowDialog(this);
+        }
     }
 
     private void ApplySelection()
@@ -371,9 +391,9 @@ internal sealed class FramePickerWindow : Form
     protected override void OnFormClosed(FormClosedEventArgs args)
     {
         closing = true;
+        scrubDelay.Dispose();
         lifetime.Cancel();
-        if (picture.Image != null)
-            picture.Image.Dispose();
+        ClearPreviewImages();
         Task work = activeWork;
         if (work == null || work.IsCompleted)
             DisposeWorkerResources();
@@ -388,5 +408,62 @@ internal sealed class FramePickerWindow : Form
         if (sourceHandle != null)
             sourceHandle.Dispose();
         lifetime.Dispose();
+    }
+}
+
+internal sealed class FrameThumbnail : Button
+{
+    private Image preview;
+    private bool current;
+    private bool included;
+    public int Frame { get; private set; }
+
+    public FrameThumbnail()
+    {
+        Frame = -1;
+        Dock = DockStyle.Fill;
+        FlatStyle = FlatStyle.Flat;
+        Margin = new Padding(3);
+        Visible = false;
+    }
+
+    public void Bind(int frame, Image image, bool isCurrent, bool isIncluded)
+    {
+        Frame = frame;
+        preview = image;
+        current = isCurrent;
+        included = isIncluded;
+        AccessibleName = frame < 0 ? null : string.Format("Preview frame {0:N0}", frame + 1);
+        AccessibleDescription = isIncluded ? "Included in the export" : "";
+        Visible = frame >= 0;
+        Invalidate();
+    }
+
+    public void ClearImage()
+    {
+        preview = null;
+    }
+
+    protected override void OnPaint(PaintEventArgs args)
+    {
+        Graphics graphics = args.Graphics;
+        Color accent = Color.FromArgb(57, 68, 179);
+        graphics.Clear(current ? Color.FromArgb(229, 233, 254) : Color.FromArgb(244, 247, 252));
+        int textHeight = Font.Height + 5;
+        var canvas = new Rectangle(4, 4, ClientSize.Width - 8, ClientSize.Height - textHeight - 5);
+        graphics.FillRectangle(Brushes.Black, canvas);
+        if (preview != null && canvas.Width > 0 && canvas.Height > 0)
+        {
+            double scale = Math.Min((double)canvas.Width / preview.Width, (double)canvas.Height / preview.Height);
+            int width = (int)(preview.Width * scale), height = (int)(preview.Height * scale);
+            graphics.DrawImage(preview, canvas.X + (canvas.Width - width) / 2, canvas.Y + (canvas.Height - height) / 2, width, height);
+        }
+        var caption = new Rectangle(0, ClientSize.Height - textHeight, ClientSize.Width, textHeight);
+        string label = (Frame + 1).ToString("N0");
+        TextRenderer.DrawText(graphics, included ? "✓  " + label : label, Font, caption,
+            included || current ? accent : ForeColor, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+        ControlPaint.DrawBorder(graphics, ClientRectangle, current || included ? accent : Color.FromArgb(201, 209, 225), ButtonBorderStyle.Solid);
+        if (Focused && ShowFocusCues)
+            ControlPaint.DrawFocusRectangle(graphics, Rectangle.Inflate(ClientRectangle, -3, -3));
     }
 }

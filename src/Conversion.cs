@@ -134,7 +134,7 @@ internal static class Conversion
     }
 
     public static IList<byte[]> ReadPreview(string engine, string video, FrameIndex index, int first, int count,
-        CancellationToken cancellation)
+        CancellationToken cancellation, bool fullResolution = false)
     {
         // Try a container seek for later frames. The output timestamps must match the index.
         if (first > 0 && index.StrictlyIncreasing)
@@ -148,7 +148,7 @@ internal static class Conversion
                 try
                 {
                     IList<byte[]> frames = DecodePreview(engine, video, "-ss " + position.ToString(CultureInfo.InvariantCulture) + " ",
-                        "showinfo=checksum=0,", count, cancellation, line =>
+                        "showinfo=checksum=0", count, fullResolution, cancellation, line =>
                         {
                             Match timeBase = FrameTimeBase.Match(line);
                             if (timeBase.Success)
@@ -175,16 +175,17 @@ internal static class Conversion
             }
         }
 
-        string select = string.Format(CultureInfo.InvariantCulture, "select='between(n,{0},{1})',", first, first + count - 1);
-        return DecodePreview(engine, video, "", select, count, cancellation, null);
+        string select = string.Format(CultureInfo.InvariantCulture, "select='between(n,{0},{1})'", first, first + count - 1);
+        return DecodePreview(engine, video, "", select, count, fullResolution, cancellation, null);
     }
 
-    private static IList<byte[]> DecodePreview(string engine, string video, string input, string filter, int count,
+    private static IList<byte[]> DecodePreview(string engine, string video, string input, string filter, int count, bool fullResolution,
         CancellationToken cancellation, Action<string> inspect)
     {
         const string fit = "scale=800:450:force_original_aspect_ratio=decrease:reset_sar=1:eval=frame,"
             + "format=rgb24,pad=800:450:(ow-iw)/2:(oh-ih)/2:eval=frame";
-        string output = string.Format(CultureInfo.InvariantCulture, "-vf \"{0}{1}\" -frames:v {2} ", filter, fit, count);
+        string output = string.Format(CultureInfo.InvariantCulture, "-vf \"{0}{1}\" -frames:v {2} ",
+            filter, fullResolution ? "" : "," + fit, count);
         var frames = new List<byte[]>(count);
         var png = new PngFrameReader();
         RunEngine(engine, video, input + "-reinit_filter 0 ", output + PngOutput, cancellation, stream =>
